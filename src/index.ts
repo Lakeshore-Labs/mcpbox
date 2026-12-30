@@ -141,3 +141,75 @@ export function connectFrame(
   frame.src = url.href
   return dispose
 }
+
+// VS Code's ChatMcpAppModel also bounds how many pages a view can supply.
+const MAX_PAGES = 100
+
+/** Watch tools offered by one view. Pass the view's signal to bridge.callTool.
+ * The host owns the bridge and must stop watching when it removes the view. */
+export function watchAppTools(
+  bridge: AppBridge,
+  onTools: (tools: Tool[], signal: AbortSignal) => void,
+  onClose: () => void,
+) {
+  let view: AbortController | undefined
+  let listing: AbortController | undefined
+
+  async function refresh() {
+    if (!view) return
+    // A relist supersedes discovery, but must not cancel a call already in progress.
+    listing?.abort()
+    listing = new AbortController()
+    const { signal } = listing
+    const tools: Tool[] = []
+    try {
+      let cursor: string | undefined
+      for (let page = 0; page < MAX_PAGES; page++) {
+        const result = await bridge.listTools(cursor === undefined ? {} : { cursor }, { signal })
+        if (signal.aborted) return
+        tools.push(...result.tools)
+        cursor = result.nextCursor
+        if (cursor === undefined) break
+      }
+      if (cursor !== undefined) tools.length = 0
+    } catch {
+      tools.length = 0 // Never offer a partial list.
+    }
+    if (!signal.aborted) onTools(tools, view.signal)
+  }
+
+  function drop() {
+    if (!view) return
+    listing?.abort()
+    view.abort()
+    view = undefined
+    onClose()
+  }
+  function initialized() {
+    drop()
+    if (!bridge.getAppCapabilities()?.tools) return
+    view = new AbortController()
+    void refresh()
+  }
+
+  // Protocol.onclose is a single slot. Preserve the host's own handler.
+  const previous = bridge.onclose
+  function closed() {
+    stop()
+    previous?.()
+  }
+  let stopped = false
+  function stop() {
+    if (stopped) return
+    stopped = true
+    bridge.removeEventListener("initialized", initialized)
+    bridge.removeNotificationHandler("notifications/tools/list_changed")
+    if (bridge.onclose === closed) bridge.onclose = previous
+    drop()
+  }
+  bridge.setNotificationHandler("notifications/tools/list_changed", refresh)
+  bridge.addEventListener("initialized", initialized)
+  bridge.onclose = closed
+  initialized()
+  return stop
+}

@@ -82,6 +82,36 @@ tool pages. With a custom handler, enforce this check in the handler.
 Use `visibleTo(tool, "model")` when building the model's tool list. The Go
 equivalents for policy code are `mcpbox.VisibleTo` and `mcpbox.ResourceURI`.
 
+## Use tools provided by an open view
+
+An app can offer tools of its own. For example, a board can let the host read
+the current position. The host calls the view through the SDK's
+[AppBridge](https://github.com/modelcontextprotocol/ext-apps/blob/main/src/app-bridge.ts#L2325-L2347).
+The [published spec](https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx#L515-L523)
+defines the capability. The [draft](https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/draft/apps.mdx#app-provided-tools)
+describes the lifecycle.
+
+For hosts that own their bridge, `watchAppTools` reports the current list after
+initialization and on `notifications/tools/list_changed`. Use the SDK directly
+for calls. Keep approval and tool naming in the host.
+
+```ts
+import { watchAppTools } from "@lakeshore-labs/mcpbox"
+
+const stop = watchAppTools(bridge, (tools, signal) => {
+  showTools(tools, (name, args) =>
+    bridge.callTool({ name, arguments: args }, { signal }))
+}, clearTools)
+```
+
+Here `showTools` and `clearTools` are the host's UI callbacks. Treat the app's
+tool descriptions and results as untrusted. The watcher owns the bridge's
+single list-change handler. A new listing supersedes the previous listing
+without interrupting calls. Following [VS Code's example](https://github.com/microsoft/vscode/blob/main/src/vs/workbench/contrib/chat/browser/widget/chatContentParts/toolInvocationParts/chatMcpAppModel.ts#L1188-L1224),
+discovery is limited to 100 pages. An incomplete list exposes no tools.
+On navigation, close or `stop()`, the signal aborts and the host clears the
+view's tools. Call `stop()` when removing the view. The host closes the bridge.
+
 ## Checks
 
 ```sh
